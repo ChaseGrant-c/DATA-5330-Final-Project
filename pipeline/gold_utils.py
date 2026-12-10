@@ -12,6 +12,41 @@ import utils
 
 log = utils.get_logger("gold")
 
+def read_silver(fs, days):
+    """Every Silver partition for the given days, as one DataFrame."""
+    frames = [utils.read_parquet_folder(fs, f"{config.SILVER_PATH}/event_date={day}/event_hr=*/*.parquet")
+              for day in days]
+    silver = pd.concat(frames)
+    log.info("Read %d Silver rows", len(silver))
+    return silver
+
+def aggregate_visibility(silver_data):
+
+def aggregate_peak_gust():
+
+def aggregate_weather_counts():
+
+def filter_days():
+
+def write_gold_data():
+
+def write_day(fs, day, s):
+    """Build every Gold table for one day and overwrite that day's partition."""
+    for table in config.GOLD_TABLES:
+        df = BUILDERS[table](s)
+        path = f"{config.GOLD_PATH}/{table}/event_date={day}/part-0.parquet"
+        utils.write_parquet(fs, path, df)
+        log.info("Wrote %d rows to %s", len(df), path)
+
+def export_csvs(fs):
+    """Concatenate every day partition of each table into one CSV for Tableau."""
+    for table in config.GOLD_TABLES:
+        full = utils.read_parquet_folder(fs, f"{config.GOLD_PATH}/{table}/event_date=*/*.parquet")
+        path = f"{config.GOLD_PATH}/tableau/{table}.csv"
+        utils.write_csv(fs, path, full)
+        log.info("Exported %d rows to %s", len(full), path)
+
+"""
 # Columns kept in the event-level Gold tables (events and alerts)
 EVENT_COLUMNS = [
     "id", "event_ts", "event_date", "event_hr", "event_dow", "mag", "mag_type", "mag_class",
@@ -28,16 +63,6 @@ def days_to_rebuild():
     days = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(config.GOLD_REBUILD_DAYS)]
     log.info("Rebuilding Gold for %s", days)
     return days
-
-
-def read_silver(fs, days):
-    """Every Silver partition for the given days, as one DataFrame."""
-    frames = [utils.read_parquet_folder(fs, f"{config.SILVER_PATH}/event_date={day}/event_hr=*/*.parquet")
-              for day in days]
-    silver = pd.concat(frames)
-    log.info("Read %d Silver rows", len(silver))
-    return silver
-
 
 # ---------- One function per Gold table. Each takes one day of Silver, returns one DataFrame ----------
 def build_events(s):
@@ -81,21 +106,5 @@ BUILDERS = {
     "region_daily": build_region_daily,
     "alerts": build_alerts,
 }
+"""
 
-
-def write_day(fs, day, s):
-    """Build every Gold table for one day and overwrite that day's partition."""
-    for table in config.GOLD_TABLES:
-        df = BUILDERS[table](s)
-        path = f"{config.GOLD_PATH}/{table}/event_date={day}/part-0.parquet"
-        utils.write_parquet(fs, path, df)
-        log.info("Wrote %d rows to %s", len(df), path)
-
-
-def export_csvs(fs):
-    """Concatenate every day partition of each table into one CSV for Tableau."""
-    for table in config.GOLD_TABLES:
-        full = utils.read_parquet_folder(fs, f"{config.GOLD_PATH}/{table}/event_date=*/*.parquet")
-        path = f"{config.GOLD_PATH}/tableau/{table}.csv"
-        utils.write_csv(fs, path, full)
-        log.info("Exported %d rows to %s", len(full), path)

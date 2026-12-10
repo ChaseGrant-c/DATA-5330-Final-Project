@@ -13,7 +13,20 @@ import gold_utils
 
 log = utils.get_logger("gold")
 
+def main():
+    silver_data = read_silver_data()
+    
+    visability = aggregate_visibility(silver_data)
+    gusts = aggregate_peak_gust(silver_data)
+    weather = aggregate_weather_counts(silver_data)
 
+    write_gold_data(visibility, gusts, weather)
+    export_csv_files(visibility, gusts, weather)
+
+if __name__ == "__main__":
+    main()
+
+"""
 def main():
     fs = utils.get_fs()
 
@@ -32,3 +45,4 @@ def main():
 
 if __name__ == "__main__":
     utils.run(main, "gold")
+"""
