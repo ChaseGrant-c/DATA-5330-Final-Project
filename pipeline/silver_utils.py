@@ -1,9 +1,8 @@
 """
 silver_utils.py
-Functions used only by the Silver layer (NWS station observations).
-
-Silver turns the raw NWS GeoJSON lines that Bronze saved into one clean,
-typed table with exactly one row per station per observation time.
+Helper functions for the Silver layer.
+Silver takes the raw NWS weather reports from Bronze and turns them into
+one clean table with one row per station per time.
 """
 
 import re
@@ -16,12 +15,10 @@ import utils
 
 log = utils.get_logger("silver")
 
-# The key that makes an observation unique. NWS has no record id that is
-# stable across pulls, but a station only reports once per timestamp.
+# What makes a row unique: the station plus the time of the report.
 KEY = ["station_id", "obs_ts"]
 
-# Final column order. Every Silver file gets exactly these columns in this
-# order, so Gold can glob-read many partitions without schema surprises.
+# Every Silver file gets these columns in this order, so Gold can read them all the same way.
 SILVER_COLUMNS = [
     # identity and time
     "station_id", "station_name", "obs_id", "obs_ts", "obs_date", "obs_hr",
@@ -44,6 +41,7 @@ SILVER_COLUMNS = [
     "raw_message", "load_ts",
 ]
 
+# Columns that should always be numbers
 NUMERIC_COLUMNS = [
     "latitude", "longitude", "elevation_m", "temp_c", "dewpoint_c", "rel_humidity_pct",
     "wind_chill_c", "heat_index_c", "wind_dir_deg", "wind_speed_kmh", "wind_gust_kmh",
@@ -51,15 +49,14 @@ NUMERIC_COLUMNS = [
     "precip_3h_mm", "precip_6h_mm", "max_temp_24h_c", "min_temp_24h_c", "ceiling_m",
 ]
 
-# Cloud amounts from least to most covered. Used to pick the "worst" layer.
+# Cloud amounts from least cloudy to most cloudy.
 CLOUD_ORDER = ["CLR", "SKC", "FEW", "SCT", "BKN", "OVC", "VV"]
 
 
 # ---------- Step 1: watermark ----------
 def get_watermark(fs):
-    """Find out how far Silver got last time: the newest Bronze load_ts it
-    already processed. If the watermark file doesn't exist yet (very first
-    run) we start from the year 2000 so every Bronze file gets picked up."""
+    """Check the bookmark to see where Silver stopped last time.
+    If there is no bookmark yet, start from the year 2000 so we grab everything."""
     watermark = utils.read_watermark(fs, config.SILVER_WATERMARK)
     if watermark is None:
         watermark = datetime(2000, 1, 1, tzinfo=timezone.utc)
@@ -70,11 +67,9 @@ def get_watermark(fs):
 
 # ---------- Step 2: read Bronze ----------
 def read_new_bronze(fs, watermark):
-    """Pull in only the Bronze lines Silver hasn't seen yet.
-    First we skip any load_date/load_hr folder older than the watermark's hour,
-    using just the folder name, so we never open old files. Inside the folders
-    we do open, we keep only lines whose load_ts is after the watermark.
-    The index is reset after filtering so row numbers line up again later."""
+    """Read only the Bronze files we haven't processed yet.
+    Skip old folders by their name, then keep only rows newer than the bookmark.
+    Reset the row numbers at the end so things line up later."""
     watermark_hour = watermark.replace(minute=0, second=0, microsecond=0)
     rows = []
     files_read = 0
@@ -98,9 +93,8 @@ def read_new_bronze(fs, watermark):
 
 # ---------- Step 3a: flatten ----------
 def quantity(props, key):
-    """NWS wraps most measurements as {"unitCode": ..., "value": ...}.
-    Return just the number, or None when NWS left it blank (gusts are often
-    blank, and that is a real 'no gust', so we keep it as missing, not 0)."""
+    """NWS sends numbers like {"unitCode": ..., "value": 5}. Grab just the number.
+    If it's missing (like no gust), leave it blank instead of making it 0."""
     item = props.get(key)
     if isinstance(item, dict):
         return item.get("value")
@@ -108,8 +102,7 @@ def quantity(props, key):
 
 
 def wind_kmh(props, key):
-    """Wind speeds should arrive in km/h, but a few stations report m/s.
-    Read the unit code and convert so the whole column is one unit."""
+    """Get a wind speed in km/h. A few stations send m/s, so convert those."""
     item = props.get(key)
     if not isinstance(item, dict) or item.get("value") is None:
         return None
@@ -120,13 +113,13 @@ def wind_kmh(props, key):
 
 
 def pa_to_hpa(value):
-    """Pressure comes in pascals; hectopascals (millibars) are what people read."""
+    """Turn pressure from pascals into hPa (the normal weather-report unit)."""
     return None if value is None else value / 100
 
 
 def station_id_of(props):
-    """Newer responses carry stationId directly. Older ones only have the
-    station URL (.../stations/KSLC), so fall back to its last piece."""
+    """Get the station code (like KSLC). Use stationId if it's there,
+    otherwise take the last part of the station link."""
     if props.get("stationId"):
         return props["stationId"]
     station_url = props.get("station") or ""
@@ -134,9 +127,8 @@ def station_id_of(props):
 
 
 def clouds(props):
-    """Squash the list of cloud layers into two columns: the most covered
-    amount (e.g. OVC) and the ceiling, which is the height of the lowest
-    broken/overcast/obscured layer. A clear sky gives no ceiling."""
+    """Turn the list of cloud layers into two things: how cloudy it is overall,
+    and how high the lowest thick cloud layer is (the ceiling)."""
     layers = props.get("cloudLayers") or []
     amounts = [l.get("amount") for l in layers if l.get("amount") in CLOUD_ORDER]
     cover = max(amounts, key=CLOUD_ORDER.index) if amounts else None
@@ -146,17 +138,15 @@ def clouds(props):
 
 
 def present_weather(props):
-    """presentWeather is a list (fog AND light snow can happen together).
-    Keep the METAR codes as one string, like '-SN BR', so nothing is lost."""
+    """Join the weather codes into one string, like '-SN BR' (light snow + mist)."""
     items = props.get("presentWeather") or []
     codes = [i.get("rawString") for i in items if i.get("rawString")]
     return " ".join(codes) if codes else None
 
 
 def flatten_one(record):
-    """Turn one Bronze line (a GeoJSON feature plus load_ts) into one flat
-    dict. Bronze might save the whole feature or just its properties, so
-    handle both. Missing fields come out as None instead of crashing."""
+    """Turn one messy nested weather report into one flat row.
+    Anything missing just becomes blank so the code doesn't crash."""
     props = record.get("properties", record)
     coords = (record.get("geometry") or {}).get("coordinates") or [None, None]
     cover, ceiling = clouds(props)
@@ -193,11 +183,8 @@ def flatten_one(record):
 
 
 def flatten(raw):
-    """Flatten every Bronze line and fix the types.
-    Numbers go through to_numeric so a column that is empty for the whole
-    batch (very common for wind_gust_kmh) is still a float column, not object.
-    Rows with no station or no timestamp can't be keyed or partitioned, so
-    they're dropped here and the count is logged so it's never silent."""
+    """Flatten every report, make sure number columns are really numbers,
+    and drop any report that has no time or no station (we can't file those)."""
     df = pd.DataFrame([flatten_one(r) for r in raw["record"]])
     df["load_ts"] = raw["load_ts"].values
 
@@ -213,19 +200,16 @@ def flatten(raw):
 
 # ---------- Step 3b: dedupe ----------
 def dedupe(df):
-    """Keep one row per station per observation time. When the same
-    observation was pulled more than once (overlapping Bronze windows, a
-    retried run, or a replay) the copy with the newest load_ts wins, because
-    NWS may have quality-controlled the values since the earlier pull.
-    mergesort is stable, so ties keep the most recently appended row."""
+    """Keep only one row per station per time. If the same report showed up
+    twice, keep the one we loaded most recently."""
     df = df.sort_values("load_ts", kind="mergesort")
     return df.drop_duplicates(KEY, keep="last").reset_index(drop=True)
 
 
 # ---------- Step 3c: derived columns ----------
 def shift_for_hour(hour):
-    """Look up which named shift a local hour belongs to, using config.SHIFTS.
-    A shift like night (22 -> 6) wraps past midnight, so it's handled separately."""
+    """Tell which shift (day, swing, night) a local hour falls in.
+    Night goes past midnight, so it gets its own check."""
     for name, (start, end) in config.SHIFTS.items():
         if start < end and start <= hour < end:
             return name
@@ -235,17 +219,15 @@ def shift_for_hour(hour):
 
 
 def wraps_midnight(shift):
-    """True for a shift that starts one day and ends the next (night)."""
+    """True if the shift crosses midnight (only night does)."""
     start, end = config.SHIFTS.get(shift, (0, 24))
     return start > end
 
 
 def weather_flags(df):
-    """Mark fog, rain and snow from the METAR codes (e.g. 'FG', '-RA', 'SN')
-    and, as a backup, from the plain-English textDescription. One observation
-    can be several at once, so these are three separate True/False columns.
-    weather_category picks a single label for simple pie/bar charts, with
-    snow > rain > fog as the priority because that's the order of impact."""
+    """Mark each report as fog, rain and/or snow using the weather codes
+    and the text description. Then give it one main label for simple charts
+    (snow beats rain, rain beats fog)."""
     codes = df["present_weather"].fillna("").str.upper()
     text = df["text_description"].fillna("").str.lower()
 
@@ -263,11 +245,9 @@ def weather_flags(df):
 
 
 def add_columns(df):
-    """Add the partition keys and the columns Gold and the dashboard need.
-    Partition keys (obs_date, obs_hr) come from the UTC observation time,
-    not the load time. Local Mountain time and the shift are extra columns
-    only; they never decide which folder a row lands in, so daylight saving
-    changes can't split or double an hour of data."""
+    """Add the extra columns: the UTC date and hour used for folders,
+    Mountain time, the shift, US units, and the yes/no weather columns.
+    Folders use UTC so the daylight saving change never messes them up."""
     df["obs_date"] = df["obs_ts"].dt.strftime("%Y-%m-%d")
     df["obs_hr"] = df["obs_ts"].dt.strftime("%H")
 
@@ -297,12 +277,9 @@ def add_columns(df):
 
 # ---------- Step 4: write ----------
 def write_partitions(fs, df):
-    """Write each obs_date/obs_hr group to its own Silver folder.
-    If that partition already has a file, read it, add the new rows, dedupe
-    again on (station_id, obs_ts), and OVERWRITE the whole file. That's what
-    makes re-running Silver on the same Bronze data harmless: the row count
-    stays the same instead of doubling. Partitions this batch didn't touch
-    are never opened."""
+    """Save each hour of data into its own folder.
+    If that folder already has data, combine old + new, remove duplicates,
+    and overwrite the file. Running it twice won't double the rows."""
     for (obs_date, obs_hr), new_part in df.groupby(["obs_date", "obs_hr"]):
         path = f"{config.SILVER_PATH}/obs_date={obs_date}/obs_hr={obs_hr}/part-0.parquet"
         if fs.exists(path):
