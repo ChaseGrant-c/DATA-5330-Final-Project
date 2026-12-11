@@ -32,8 +32,22 @@ FIRST_RUN_LOOKBACK_HOURS = 2        # no watermark yet? look back this far
 
 ### SILVER CONFIG ############################################################
 
-SILVER_PATH = "silver/earthquakes"
+SILVER_PATH = "silver/observations"
 SILVER_WATERMARK = "bronze_to_silver"
+
+# Partitions stay in UTC. This zone is only for the local-time and shift columns.
+LOCAL_TZ = "America/Denver"
+
+# Work shifts in LOCAL hours: name -> (start hour, end hour). End is exclusive.
+# A shift whose end is smaller than its start wraps past midnight (night).
+SHIFTS = {
+    "day":   (6, 14),
+    "swing": (14, 22),
+    "night": (22, 6),
+}
+
+# Visibility under this many meters counts as low visibility (1 statute mile)
+LOW_VISIBILITY_M = 1609
 
 
 ### GOLD CONFIG ##############################################################
