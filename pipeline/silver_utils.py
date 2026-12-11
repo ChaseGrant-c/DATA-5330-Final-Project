@@ -55,8 +55,7 @@ CLOUD_ORDER = ["CLR", "SKC", "FEW", "SCT", "BKN", "OVC", "VV"]
 
 # ---------- Step 1: watermark ----------
 def get_watermark(fs):
-    """Check the bookmark to see where Silver stopped last time.
-    If there is no bookmark yet, start from the year 2000 so we grab everything."""
+    """"Checking the bookmark so we can see where Silver stopped the last time. If there isn't a bookmark present yet, so we will start from the year 2000, this way we can grab everything we need. """
     watermark = utils.read_watermark(fs, config.SILVER_WATERMARK)
     if watermark is None:
         watermark = datetime(2000, 1, 1, tzinfo=timezone.utc)
@@ -67,9 +66,7 @@ def get_watermark(fs):
 
 # ---------- Step 2: read Bronze ----------
 def read_new_bronze(fs, watermark):
-    """Read only the Bronze files we haven't processed yet.
-    Skip old folders by their name, then keep only rows newer than the bookmark.
-    Reset the row numbers at the end so things line up later."""
+    """Reading only the bronze files that we haven't processed yet. We will skip old folders by name, so we only keep rows newer than the bookmark. Also reset the row numbers at the end, this is so things line up later on"""
     watermark_hour = watermark.replace(minute=0, second=0, microsecond=0)
     rows = []
     files_read = 0
@@ -93,8 +90,7 @@ def read_new_bronze(fs, watermark):
 
 # ---------- Step 3a: flatten ----------
 def quantity(props, key):
-    """NWS sends numbers like {"unitCode": ..., "value": 5}. Grab just the number.
-    If it's missing (like no gust), leave it blank instead of making it 0."""
+    """NWS is sending numbers like {"unitCode": ..., "value": 4}. We want to just grab the number. If it is missing (such as no gust), we will leave it blank instead of making it 0."""
     item = props.get(key)
     if isinstance(item, dict):
         return item.get("value")
@@ -102,7 +98,7 @@ def quantity(props, key):
 
 
 def wind_kmh(props, key):
-    """Get a wind speed in km/h. A few stations send m/s, so convert those."""
+    """Get a wind speed in km/h. There's a few stations that send m/s, so I will convert those to km/h."""
     item = props.get(key)
     if not isinstance(item, dict) or item.get("value") is None:
         return None
@@ -113,13 +109,12 @@ def wind_kmh(props, key):
 
 
 def pa_to_hpa(value):
-    """Turn pressure from pascals into hPa (the normal weather-report unit)."""
+    """Turn pressure from pascals into hPa which is the normal weather reporting unit."""
     return None if value is None else value / 100
 
 
 def station_id_of(props):
-    """Get the station code (like KSLC). Use stationId if it's there,
-    otherwise take the last part of the station link."""
+    """Getting the stations code. For example KSLC, using stationId if its present, if it isn't then we will take the last part of the station link."""
     if props.get("stationId"):
         return props["stationId"]
     station_url = props.get("station") or ""
@@ -127,8 +122,7 @@ def station_id_of(props):
 
 
 def clouds(props):
-    """Turn the list of cloud layers into two things: how cloudy it is overall,
-    and how high the lowest thick cloud layer is (the ceiling)."""
+    """Turning the list of cloud layers into two different things. First how cloudy it is overall, and second how high the lowest thick cloud layer is."""
     layers = props.get("cloudLayers") or []
     amounts = [l.get("amount") for l in layers if l.get("amount") in CLOUD_ORDER]
     cover = max(amounts, key=CLOUD_ORDER.index) if amounts else None
@@ -138,15 +132,14 @@ def clouds(props):
 
 
 def present_weather(props):
-    """Join the weather codes into one string, like '-SN BR' (light snow + mist)."""
+    """Transforming the weather codes into one single string such as -SN BR, which would represent snow and mist."""
     items = props.get("presentWeather") or []
     codes = [i.get("rawString") for i in items if i.get("rawString")]
     return " ".join(codes) if codes else None
 
 
 def flatten_one(record):
-    """Turn one messy nested weather report into one flat row.
-    Anything missing just becomes blank so the code doesn't crash."""
+    """Making one messy nested weather report into one flat row. Anything that is missing will become blank, this is so the code doesn't crash."""
     props = record.get("properties", record)
     coords = (record.get("geometry") or {}).get("coordinates") or [None, None]
     cover, ceiling = clouds(props)
@@ -183,8 +176,7 @@ def flatten_one(record):
 
 
 def flatten(raw):
-    """Flatten every report, make sure number columns are really numbers,
-    and drop any report that has no time or no station (we can't file those)."""
+    """Flattening every report, important to make sure number columns are actually numbers. Drop any report that has no time or station, we can't file those."""
     df = pd.DataFrame([flatten_one(r) for r in raw["record"]])
     df["load_ts"] = raw["load_ts"].values
 
@@ -200,16 +192,14 @@ def flatten(raw):
 
 # ---------- Step 3b: dedupe ----------
 def dedupe(df):
-    """Keep only one row per station per time. If the same report showed up
-    twice, keep the one we loaded most recently."""
+    """Keep one row per station per time. If the same report showed up twice, we will keep the one we loaded most recently."""
     df = df.sort_values("load_ts", kind="mergesort")
     return df.drop_duplicates(KEY, keep="last").reset_index(drop=True)
 
 
 # ---------- Step 3c: derived columns ----------
 def shift_for_hour(hour):
-    """Tell which shift (day, swing, night) a local hour falls in.
-    Night goes past midnight, so it gets its own check."""
+    """Tell which shift, day, swing, night a local hour fall in. Night goes past midnight so that would get its own check."""
     for name, (start, end) in config.SHIFTS.items():
         if start < end and start <= hour < end:
             return name
@@ -219,15 +209,13 @@ def shift_for_hour(hour):
 
 
 def wraps_midnight(shift):
-    """True if the shift crosses midnight (only night does)."""
+    """True if the shift crosses into midnight, only night will."""
     start, end = config.SHIFTS.get(shift, (0, 24))
     return start > end
 
 
 def weather_flags(df):
-    """Mark each report as fog, rain and/or snow using the weather codes
-    and the text description. Then give it one main label for simple charts
-    (snow beats rain, rain beats fog)."""
+    """Mark each report as fog, rain and or snow using weather codes and text description. Then give it a main label for simple charts."""
     codes = df["present_weather"].fillna("").str.upper()
     text = df["text_description"].fillna("").str.lower()
 
@@ -245,9 +233,7 @@ def weather_flags(df):
 
 
 def add_columns(df):
-    """Add the extra columns: the UTC date and hour used for folders,
-    Mountain time, the shift, US units, and the yes/no weather columns.
-    Folders use UTC so the daylight saving change never messes them up."""
+    """Add extra columns: UTC date and hour used for folders, Mountain time, the shift, US units, and yes/no weather columns. Folders use UTC so that the daylight saving change won't mess them up."""
     df["obs_date"] = df["obs_ts"].dt.strftime("%Y-%m-%d")
     df["obs_hr"] = df["obs_ts"].dt.strftime("%H")
 
@@ -277,9 +263,7 @@ def add_columns(df):
 
 # ---------- Step 4: write ----------
 def write_partitions(fs, df):
-    """Save each hour of data into its own folder.
-    If that folder already has data, combine old + new, remove duplicates,
-    and overwrite the file. Running it twice won't double the rows."""
+    """Save each hour of data into its own folder. If that folder already has data then combine the old plus the new, then remove duplicates and overwrite the file. Running it twice won't double the rows."""
     for (obs_date, obs_hr), new_part in df.groupby(["obs_date", "obs_hr"]):
         path = f"{config.SILVER_PATH}/obs_date={obs_date}/obs_hr={obs_hr}/part-0.parquet"
         if fs.exists(path):
