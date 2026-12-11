@@ -1,8 +1,9 @@
 """
 silver.py  (Layer 2 of 3)
 
-Turn raw Bronze JSON into a clean, typed, deduplicated table partitioned
-by the time the earthquake HAPPENED. Touched partitions are overwritten.
+Turn raw NWS observations from Bronze into one clean, typed table with one
+row per station per observation time, partitioned by the UTC time the
+observation was TAKEN. Touched partitions are overwritten.
 """
 
 import config
@@ -21,10 +22,11 @@ def main():
         log.info("No new Bronze data. Silver done.")
         return
 
-    df = silver_utils.flatten(raw)                          # 3. nested JSON -> columns
-    df = silver_utils.dedupe(df)                            #    newest version of each event
-    df = silver_utils.add_columns(df)                       #    partition keys + derived columns
-    log.info("Cleaned to %d unique events", len(df))
+    df = silver_utils.flatten(raw)                          # 3. nested JSON -> typed columns
+    df = silver_utils.dedupe(df)                            #    one row per station + timestamp
+    df = silver_utils.add_columns(df)                       #    partition keys, Mountain time, shift, flags
+    log.info("Cleaned to %d unique observations (%d with no gust)",
+             len(df), int((~df["has_gust"]).sum()))
 
     silver_utils.write_partitions(fs, df)                   # 4. overwrite touched partitions
 
