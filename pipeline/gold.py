@@ -14,35 +14,20 @@ import gold_utils
 log = utils.get_logger("gold")
 
 def main():
-    silver_data = read_silver_data()
-    
-    visability = aggregate_visibility(silver_data)
-    gusts = aggregate_peak_gust(silver_data)
-    weather = aggregate_weather_counts(silver_data)
+    log.info("Starting Gold pipeline")
+    fs = utils.get_fs
 
-    write_gold_data(visibility, gusts, weather)
-    export_csv_files(visibility, gusts, weather)
+    days = gold_utils.filter_days()
+    silver_data = gold_utils.read_silver(fs, days)
+
+    for day in days:
+        daily_silver = silver_data[
+            silver_data["event_date"].astype(str) == day
+        ]
+        gold_utils.write_day(fs, day, daily_silver)
+
+    gold_utils.export_csv_files(fs, days)
+    log.info("Gold pipeline ran successfully")
 
 if __name__ == "__main__":
     main()
-
-"""
-def main():
-    fs = utils.get_fs()
-
-    days = gold_utils.days_to_rebuild()                # 1. which days to rebuild
-    silver = gold_utils.read_silver(fs, days)          # 2. read those days from Silver
-    if silver.empty:
-        log.info("No Silver data for these days. Gold done.")
-        return
-
-    for day, s in silver.groupby("event_date"):        # 3. build + overwrite each day
-        gold_utils.write_day(fs, day, s)
-
-    gold_utils.export_csvs(fs)                         # 4. flat CSVs for Tableau
-    log.info("Gold done.")
-
-
-if __name__ == "__main__":
-    utils.run(main, "gold")
-"""
