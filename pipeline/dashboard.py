@@ -45,15 +45,16 @@ st.metric(
 # Visibility time series
 st.subheader("Visibility Over Time")
 
-visibility["timestamp"] = (
-    pd.to_datetime(visibility["event_date"])
-    + pd.to_timedelta(visibility["event_hr"].astype(int), unit="h")
+visibility["timestamp"] = pd.to_datetime(
+    visibility["timestamp"]
 )
 
 st.line_chart(
     visibility.sort_values("timestamp"),
     x="timestamp",
-    y="avg_visibility"
+    y=["avg_visibility", "min_visibility"],
+    x_label="Local Time",
+    y_label="Visibility (Miles)"
 )
 
 # Peak gust by shift

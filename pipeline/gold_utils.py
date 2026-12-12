@@ -13,63 +13,63 @@ import utils
 log = utils.get_logger("gold")
 
 def read_silver(fs, days):
-    """Every Silver partition for the given days, as one DataFrame."""
-    frames = [utils.read_parquet_folder(fs, f"{config.SILVER_PATH}/event_date={day}/event_hr=*/*.parquet")
-              for day in days]
+    """Read every Silver partition for the given days."""
+    frames = [
+        utils.read_parquet_folder(
+            fs,
+            f"{config.SILVER_PATH}/obs_date={day}/obs_hr=*/*.parquet"
+        )
+        for day in days
+    ]
     silver = pd.concat(frames, ignore_index=True)
     log.info("Read %d Silver rows", len(silver))
     return silver
 
 def aggregate_visibility(silver):
+    # Group observations by local hour to show visibility trends.
+    silver = silver.copy()
+    silver["timestamp"] = silver["obs_ts_local"].dt.floor("h")
     visibility = (
         silver.groupby(
-            ["event_date", "event_hr", "shift"],
-            as_index=False
+            ["timestamp", "shift"], as_index=False
         )
         .agg(
-            avg_visibility=("visibility_miles", "mean"),
-            min_visibility=("visibility_miles", "min"),
-            observation_count=("visibility_miles", "count")
+            avg_visibility=("visibility_mi", "mean"),
+            min_visibility=("visibility_mi", "min"),
+            observation_count=("visibility_mi", "count")
         )
-        .sort_values(["event_date", "event_hr"])
+        .sort_values("timestamp")
     )
     return visibility
 
 def aggregate_peak_gust(silver):
+    # Find the strongest recorded wind gust during each shift.
     peak_gust = (
-        silver.groupby(
-            ["event_date", "shift"],
-            as_index=False
-        )
-        .agg(
-            peak_gust=("wind_gust_mph", "max")
-        )
-        .sort_values(["event_date", "shift"])
-    )
+        silver.groupby(["shift_date", "shift"], as_index=False)
+        .agg(peak_gust=("wind_gust_mph", "max"))
+        .sort_values(["shift_date", "shift"]))
     return peak_gust
 
 def aggregate_weather_counts(silver):
+    # Count observations containing fog, rain, or snow by shift.
     weather_counts = (
-        silver.groupby(
-            ["event_date", "shift"],
-            as_index=False
-        )
+        silver.groupby(["shift_date", "shift"], as_index=False)
         .agg(
             fog_count=("is_fog", "sum"),
             rain_count=("is_rain", "sum"),
             snow_count=("is_snow", "sum")
-        )
-        .sort_values(["event_date", "shift"])
-    )
+            )
+        .sort_values(["shift_date", "shift"]))
     return weather_counts
 
-def filter_days():
+def filter_days(num_days=3):
+    # Generate UTC partition dates to retrieve recent Silver observations.
     today = datetime.now(timezone.utc).date()
-    days = [
+
+    return [
         (today - timedelta(days=i)).isoformat()
-        for i in range(3)
+        for i in range(num_days)
     ]
-    return days
 
 def export_csvs(fs, days):
     """Combine the selected Gold date partitions into CSVs for Tableau."""
@@ -92,13 +92,26 @@ BUILDERS = {
     "weather_counts": aggregate_weather_counts
 }
 
-def export_csvs(fs):
-    """Concatenate every day partition of each table into one CSV for Tableau."""
+def export_csvs(fs, days):
+    # Combine the three reporting dates into dashboard-ready CSVs.
     for table in config.GOLD_TABLES:
-        full = utils.read_parquet_folder(fs, f"{config.GOLD_PATH}/{table}/event_date=*/*.parquet")
+        frames = [
+            utils.read_parquet_folder(fs, f"{config.GOLD_PATH}/{table}/shift_date={day}/*.parquet")
+            for day in days
+        ]
+        full = pd.concat(frames, ignore_index=True)
         path = f"{config.GOLD_PATH}/tableau/{table}.csv"
         utils.write_csv(fs, path, full)
         log.info("Exported %d rows to %s", len(full), path)
+
+def write_day(fs, day, s):
+    # Build and overwrite each Gold table for a reporting date.
+    for table in config.GOLD_TABLES:
+        df = BUILDERS[table](s)
+        path = (f"{config.GOLD_PATH}/{table}/" f"shift_date={day}/part-0.parquet")
+        utils.write_parquet(fs, path, df)
+
+        log.info("Wrote %d rows to %s", len(df), path)
 
 """
 # Columns kept in the event-level Gold tables (events and alerts)

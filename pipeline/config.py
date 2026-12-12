@@ -32,12 +32,12 @@ FIRST_RUN_LOOKBACK_HOURS = 2        # no watermark yet? look back this far
 
 ### SILVER CONFIG ############################################################
 
-SILVER_PATH = "silver/earthquakes"
+SILVER_PATH = "silver/observations"
 SILVER_WATERMARK = "bronze_to_silver"
 
 
 ### GOLD CONFIG ##############################################################
 
-GOLD_PATH = "gold"
-GOLD_TABLES = ["events", "hourly_summary", "region_daily", "alerts"]
+GOLD_PATH = "gold/observations"
+GOLD_TABLES = ["visibility", "peak_gust", "weather_counts"]
 GOLD_REBUILD_DAYS = 3               # Gold rebuilds the last N days every run
