@@ -24,10 +24,11 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 ### BRONZE CONFIG ############################################################
 
-USGS_URL = "https://earthquake.usgs.gov/fdsnws/event/1/query"
-BRONZE_PATH = "bronze/usgs"
-BRONZE_WATERMARK = "usgs_to_bronze"
-FIRST_RUN_LOOKBACK_HOURS = 2        # no watermark yet? look back this far
+NWS_URL = "https://api.weather.gov/stations/KSLC/observations"
+NWS_CONTACT_EMAIL = os.getenv("NWS_CONTACT_EMAIL", "")
+BRONZE_PATH = "bronze/nws"
+BRONZE_WATERMARK = "nws_to_bronze"
+FIRST_RUN_LOOKBACK_HOURS = 7 * 24
 
 
 ### SILVER CONFIG ############################################################

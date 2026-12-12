@@ -1,9 +1,7 @@
 """
 bronze.py  (Layer 1 of 3)
 
-Pull every earthquake USGS added or changed since the last successful run
-and save it exactly as received, one JSON record per line, partitioned by
-the time we LOADED it.
+Fetch KSLC weather observations and store one observation per JSONL line.
 """
 
 import config
@@ -16,9 +14,9 @@ log = utils.get_logger("bronze")
 def main():
     fs = utils.get_fs()
 
-    start = bronze_utils.get_start_time(fs)          # 1. where did the last run stop?
-    run_ts = utils.now_utc()                          # 2. where will this run stop?
-    events = bronze_utils.fetch_events(start)         # 3. call USGS
+    run_ts = utils.now_utc()
+    start = bronze_utils.get_start_time(fs, run_ts)
+    events = bronze_utils.fetch_events(start, run_ts)
     bronze_utils.write_events(fs, events, run_ts)     # 4. write this run's partition
     utils.write_watermark(fs, config.BRONZE_WATERMARK, run_ts)   # 5. only after step 4 worked
 
