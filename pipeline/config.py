@@ -24,16 +24,31 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 ### BRONZE CONFIG ############################################################
 
-USGS_URL = "https://earthquake.usgs.gov/fdsnws/event/1/query"
-BRONZE_PATH = "bronze/usgs"
-BRONZE_WATERMARK = "usgs_to_bronze"
-FIRST_RUN_LOOKBACK_HOURS = 2        # no watermark yet? look back this far
+NWS_URL = "https://api.weather.gov/stations/KSLC/observations"
+NWS_CONTACT_EMAIL = os.getenv("NWS_CONTACT_EMAIL", "")
+BRONZE_PATH = "bronze/nws"
+BRONZE_WATERMARK = "nws_to_bronze"
+FIRST_RUN_LOOKBACK_HOURS = 7 * 24
 
 
 ### SILVER CONFIG ############################################################
 
 SILVER_PATH = "silver/observations"
 SILVER_WATERMARK = "bronze_to_silver"
+
+# Partitions stay in UTC. This zone is only for the local-time and shift columns.
+LOCAL_TZ = "America/Denver"
+
+# Work shifts in LOCAL hours: name -> (start hour, end hour). End is exclusive.
+# A shift whose end is smaller than its start wraps past midnight (night).
+SHIFTS = {
+    "day":   (6, 14),
+    "swing": (14, 22),
+    "night": (22, 6),
+}
+
+# Visibility under this many meters counts as low visibility (1 statute mile)
+LOW_VISIBILITY_M = 1609
 
 
 ### GOLD CONFIG ##############################################################
