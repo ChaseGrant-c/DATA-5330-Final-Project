@@ -13,35 +13,45 @@ import utils
 log = utils.get_logger("bronze")
 
 
-def get_start_time(fs):
+def get_start_time(fs, end):
     """Where the last successful run stopped. On the very first run there is
-    no watermark, so look back a few hours instead."""
+    no watermark, so look back seven days instead."""
     start = utils.read_watermark(fs, config.BRONZE_WATERMARK)
     if start is None:
-        start = utils.now_utc() - timedelta(hours=config.FIRST_RUN_LOOKBACK_HOURS)
+        start = end - timedelta(hours=config.FIRST_RUN_LOOKBACK_HOURS)
         log.info("First run, no watermark. Looking back %d hours.", config.FIRST_RUN_LOOKBACK_HOURS)
     log.info("Start time: %s", start)
     return start
 
 
-def fetch_events(start):
-    """Ask USGS for every earthquake added OR changed since 'start'.
-    'updatedafter' is what makes revisions of old events show up too."""
-    params = {
-        "format": "geojson",
-        "updatedafter": utils.to_text(start),
-        "orderby": "time",
+def fetch_events(start, end):
+    """Fetch all pages in the time window before Bronze writes anything."""
+    if not config.NWS_CONTACT_EMAIL.strip():
+        raise ValueError("Set NWS_CONTACT_EMAIL in pipeline/.env")
+
+    headers = {
+        "User-Agent": f"DATA5330-Weather-Pipeline ({config.NWS_CONTACT_EMAIL})",
+        "Accept": "application/geo+json",
     }
-    response = requests.get(config.USGS_URL, params=params, timeout=60)
-    response.raise_for_status()                 # non-200 -> exception -> Airflow retry
-    events = response.json()["features"]
-    log.info("USGS returned %d events", len(events))
+    params = {"start": utils.to_text(start), "end": utils.to_text(end), "limit": 100}
+    url = config.NWS_URL
+    events = []
+
+    while url:
+        response = requests.get(url, headers=headers, params=params, timeout=60)
+        response.raise_for_status()
+        page = response.json()
+        events.extend(page["features"])
+        url = (page.get("pagination") or {}).get("next")
+        params = None  # The next-page URL already includes its query parameters.
+
+    log.info("NWS returned %d observations", len(events))
     return events
 
 
 def write_events(fs, events, run_ts):
     """Write the events, untouched except for a load_ts stamp, into this run's
-    partition folder:  bronze/usgs/load_date=YYYY-MM-DD/load_hr=HH/events_HHMMSS.jsonl
+    partition folder:  bronze/nws/load_date=YYYY-MM-DD/load_hr=HH/events_HHMMSS.jsonl
     The file name carries the run time so two runs in the same hour never overwrite each other."""
     for event in events:
         event["load_ts"] = utils.to_text(run_ts)
